@@ -105,8 +105,11 @@ def rt_seconds_per_unit(ds):
 
     The converter writes retention times in seconds, so the truth must be in
     seconds too. The override wins; otherwise scan_acquisition_time.units, then
-    time_values.units (the same clock in the ANDI template). A source that
-    states neither is taken as seconds.
+    time_values.units (the same clock in the ANDI template), then the file-global
+    units / time_units attributes (ASTM E1482 general data; Agilent writes these
+    on exports whose time variable carries no units of its own -- the converter's
+    RT-unit ladder honours them the same way). A source that states none of these
+    is taken as seconds.
     """
     if RT_UNIT_OVERRIDE:
         return RT_UNIT_SECONDS[RT_UNIT_OVERRIDE]
@@ -115,6 +118,13 @@ def rt_seconds_per_unit(ds):
             unit = str(getattr(ds.variables[name], "units", "")).strip().lower()
             if unit in RT_UNIT_SECONDS:
                 return RT_UNIT_SECONDS[unit]
+    # File-global attributes, in the same order as the converter's
+    # GlobalTimeUnitKeys. Only a value we can classify is accepted, so an m/z or
+    # intensity `units` global never changes the clock by coincidence.
+    for attr in ("units", "time_units"):
+        unit = str(getattr(ds, attr, "")).strip().lower()
+        if unit in RT_UNIT_SECONDS:
+            return RT_UNIT_SECONDS[unit]
     return 1.0
 
 
