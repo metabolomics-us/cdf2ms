@@ -52,6 +52,8 @@ const (
 
 // Options configures a Writer.
 type Options struct {
+	// Indexed adds the indexed mzML wrapper, spectrum offsets, and file checksum.
+	Indexed bool
 	// TempDir, when set, holds the scratch file that is renamed onto the final
 	// path. Empty keeps the scratch file beside the output, where the rename is
 	// atomic.
@@ -116,6 +118,7 @@ type Writer struct {
 	fh       *os.File
 	bw       *bufio.Writer
 	hasher   *msdata.HashWriter
+	index    *indexWriter
 	opts     Options
 	run      *msdata.Run
 	src      msdata.SourceFile
@@ -140,6 +143,9 @@ type Writer struct {
 func Create(path string, run *msdata.Run, src msdata.SourceFile, opts Options) (*Writer, error) {
 	if run == nil {
 		return nil, errors.New("mzml: run metadata is required")
+	}
+	if opts.Indexed && run.ScanCount <= 0 {
+		return nil, errors.New("mzml: indexed output requires at least one spectrum")
 	}
 	if opts.MSVersion == "" {
 		opts.MSVersion = DefaultMSVersion
@@ -169,14 +175,28 @@ func Create(path string, run *msdata.Run, src msdata.SourceFile, opts Options) (
 		hasher = msdata.NewHashWriter(fh)
 		sink = hasher
 	}
+	var index *indexWriter
+	if opts.Indexed {
+		index, err = newIndexWriter(sink, filepath.Dir(tmp))
+		if err != nil {
+			fh.Close()
+			os.Remove(tmp)
+			return nil, msdata.WrapError(msdata.CodeOutputWriteFailed, err, "creating index for %s", path)
+		}
+		sink = index
+	}
 	w := &Writer{
-		path: path, tmp: tmp, fh: fh, bw: bufio.NewWriterSize(sink, 1<<20), hasher: hasher,
+		index: index,
+		path:  path, tmp: tmp, fh: fh, bw: bufio.NewWriterSize(sink, 1<<20), hasher: hasher,
 		opts: opts, run: run, src: src, declared: run.ScanCount, start: time.Now(),
 		swID: xmlID("cdf2ms"), icID: xmlID("IC_1"), dpID: xmlID("cdf2ms_processing"),
 		sfID:    xmlID("source_file_1"),
 		noticed: map[string]bool{},
 	}
 	if err := w.writeHeader(); err != nil {
+		if index != nil {
+			index.removeSpool()
+		}
 		fh.Close()
 		os.Remove(tmp)
 		return nil, err
@@ -197,6 +217,7 @@ func (w *Writer) Summary() msdata.WriteSummary {
 		Bytes:        int64(w.stats.Bytes),
 		Spectra:      int64(w.stats.Spectra),
 		Points:       w.stats.Points,
+		Indexed:      w.index != nil,
 		Compressed:   w.stats.CompressedArr > 0,
 		F32Arrays:    w.stats.F32Arrays,
 		F64Arrays:    w.stats.F64Arrays,
@@ -211,6 +232,9 @@ func (w *Writer) writeHeader() error {
 	b := w.bw
 	if _, err := b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n"); err != nil {
 		return err
+	}
+	if w.index != nil {
+		fmt.Fprintf(b, `<indexedmzML xmlns=%q xmlns:xsi=%q xsi:schemaLocation=%q>`+"\n", NamespaceURI, XSIURI, indexedSchemaLocation)
 	}
 	fmt.Fprintf(b, `<mzML xmlns=%q xmlns:xsi=%q xsi:schemaLocation=%q id=%q version=%q>`+"\n",
 		NamespaceURI, XSIURI, SchemaLocation, xmlAttr(w.opts.DocumentID), SchemaVersion)
@@ -382,8 +406,15 @@ func (w *Writer) Write(sp *msdata.Spectrum) error {
 	}
 	indent := "      "
 	b := w.bw
-	fmt.Fprintf(b, "    <spectrum index=\"%d\" id=%q defaultArrayLength=\"%d\">\n",
-		sp.Index, spectrumID(sp), len(sp.MZ))
+	const spectrumIndent = "    "
+	id := spectrumID(sp)
+	if w.index != nil {
+		if err := w.index.record(id, w.index.position(b)+int64(len(spectrumIndent))); err != nil {
+			return msdata.WrapError(msdata.CodeOutputWriteFailed, err, "recording index for %s", w.path)
+		}
+	}
+	fmt.Fprintf(b, spectrumIndent+"<spectrum index=\"%d\" id=%q defaultArrayLength=\"%d\">\n",
+		sp.Index, id, len(sp.MZ))
 	if sp.ScanNumber != nil && *sp.ScanNumber < 0 {
 		w.noticeOnce("scan-number", msdata.Diagnostic{
 			Code: msdata.CodeMZMLScanNumberOmitted,
@@ -629,6 +660,13 @@ func (w *Writer) Close() error {
 	fmt.Fprintf(b, "    </spectrumList>\n")
 	fmt.Fprintf(b, "  </run>\n")
 	fmt.Fprintf(b, "</mzML>\n")
+	if w.index != nil {
+		defer w.index.removeSpool()
+		if err := w.index.close(b); err != nil {
+			w.fh.Close()
+			return msdata.WrapError(msdata.CodeOutputWriteFailed, err, "writing index for %s", w.path)
+		}
+	}
 	if err := b.Flush(); err != nil {
 		w.fh.Close()
 		return msdata.WrapError(msdata.CodeOutputWriteFailed, err, "flushing %s", w.path)
@@ -666,6 +704,9 @@ func (w *Writer) Abort() error {
 		return nil
 	}
 	w.closed = true
+	if w.index != nil {
+		w.index.removeSpool()
+	}
 	if w.bw != nil {
 		w.bw.Reset(io.Discard)
 	}

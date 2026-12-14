@@ -19,7 +19,7 @@ func cmdValidate(ctx context.Context, args []string) int {
 	jsonFlag := fs.Bool("json", false, "emit the result as JSON")
 	tolerance := fs.Float64("tolerance", 0, "absolute tolerance for numeric comparison (0 = bit-exact)")
 	rtUnit := fs.String("rt-unit", "auto", "retention-time unit policy used at conversion")
-	skipSHA1 := fs.Bool("skip-sha1", false, "skip the mzXML <sha1> re-computation (reads the whole file)")
+	skipSHA1 := fs.Bool("skip-sha1", false, "skip the mzXML or indexed mzML checksum re-computation")
 	skipIndex := fs.Bool("skip-index", false, "skip the mzXML byte-offset index check")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

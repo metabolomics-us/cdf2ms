@@ -67,6 +67,7 @@ func cmdConvert(ctx context.Context, args []string) int {
 	resume := fs.String("resume", "", "skip files already recorded as converted in this JSONL report")
 	skipExisting := fs.Bool("skip-existing", false, "skip sources whose output already exists")
 	rtUnit := fs.String("rt-unit", "auto", "retention-time unit policy: auto|strict|seconds|minutes")
+	indexed := fs.Bool("indexed", false, "write indexed mzML output")
 	precision := fs.String("precision", "auto", "binary array precision: auto|f32|f64")
 	compress := fs.Bool("compress", false, "zlib-compress binary arrays")
 	level := fs.Int("compression-level", 0, "zlib level 1..9 (0 = default)")
@@ -153,6 +154,7 @@ func cmdConvert(ctx context.Context, args []string) int {
 		Workers:          *workers,
 		Recursive:        *recursive,
 		Precision:        *precision,
+		IndexedMzML:      *indexed,
 		Compress:         *compress,
 		CompressionLevel: *level,
 		RTUnit:           *rtUnit,
@@ -321,6 +323,7 @@ func reportRecord(r convert.FileResult) reportRecordT {
 		targets = append(targets, o.Path)
 		outputs = append(outputs, map[string]any{
 			"format":  o.Format,
+			"indexed": o.Indexed,
 			"path":    o.Path,
 			"bytes":   o.Bytes,
 			"sha256":  o.SHA256,

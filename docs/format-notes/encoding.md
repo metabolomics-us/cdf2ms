@@ -18,6 +18,10 @@ decisions the writers make so the implementation and the schemas stay in lockste
 ## Spectrum element and index
 
 - mzML: `<spectrum>`, id with `index=`, count in `<spectrumList count>`.
+- Opt in to indexed mzML with `cdf2ms convert --format mzML --indexed SOURCE.CDF`.
+  The wrapper records spectrum positions in bytes and the SHA-1 checksum through
+  the opening `fileChecksum` tag. `--verify` checks both against the finished file.
+  Plain mzML remains the default.
 - mzXML: `<scan>` (mzXML's form). The indexed envelope is `<index>/<indexOffset>/<sha1>`
   beside `<msRun>` inside root `<mzXML>` — not `<indexedListmzXML>/<indexList>`.
 - mzXML `indexOffset` is schema-required; a document without an index writes

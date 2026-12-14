@@ -72,6 +72,8 @@ const (
 
 // Options controls a conversion run.
 type Options struct {
+	// IndexedMzML enables indexed output for mzML targets.
+	IndexedMzML bool
 	// Formats is required; a source is read once and written to each format.
 	Formats []Format
 
@@ -761,6 +763,7 @@ func createWriter(f Format, path string, run *msdata.Run, src msdata.SourceFile,
 	switch f {
 	case FormatMzML:
 		return mzml.Create(path, run, src, mzml.Options{
+			Indexed:          opts.IndexedMzML,
 			Precision:        mzml.Precision(prec),
 			Compress:         common.Compress,
 			CompressionLevel: common.CompressionLevel,
@@ -819,9 +822,10 @@ type resumeRecord struct {
 	Source  string `json:"source"`
 	Status  string `json:"status"`
 	Outputs []struct {
-		Path   string `json:"path"`
-		Bytes  int64  `json:"bytes"`
-		SHA256 string `json:"sha256,omitempty"`
+		Path    string `json:"path"`
+		Bytes   int64  `json:"bytes"`
+		SHA256  string `json:"sha256,omitempty"`
+		Indexed bool   `json:"indexed,omitempty"`
 	} `json:"outputs,omitempty"`
 }
 
@@ -866,34 +870,32 @@ func resumable(rec resumeRecord, src string, opts Options) ([]string, bool) {
 	for i, f := range opts.Formats {
 		want[i] = OutputPath(src, f, opts)
 	}
-	recorded := map[string]struct {
-		bytes  int64
-		sha256 string
-	}{}
-	for _, o := range rec.Outputs {
-		if o.Path != "" {
-			recorded[o.Path] = struct {
-				bytes  int64
-				sha256 string
-			}{o.Bytes, o.SHA256}
+	recorded := make(map[string]int, len(rec.Outputs))
+	for i, output := range rec.Outputs {
+		if output.Path != "" {
+			recorded[output.Path] = i
 		}
 	}
 	all := make([]string, 0, len(want))
-	for _, target := range want {
+	for i, target := range want {
 		st, err := os.Stat(target)
 		if err != nil {
 			return nil, false
 		}
-		r, ok := recorded[target]
-		if !ok {
+		record, found := recorded[target]
+		if !found {
 			return nil, false
 		}
-		if r.bytes > 0 && st.Size() != r.bytes {
+		r := rec.Outputs[record]
+		if opts.Formats[i] == FormatMzML && r.Indexed != opts.IndexedMzML {
 			return nil, false
 		}
-		if r.sha256 != "" {
+		if r.Bytes > 0 && st.Size() != r.Bytes {
+			return nil, false
+		}
+		if r.SHA256 != "" {
 			got, err := andiio.SourceChecksum(target)
-			if err != nil || got != r.sha256 {
+			if err != nil || got != r.SHA256 {
 				return nil, false
 			}
 		}
