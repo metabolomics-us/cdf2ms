@@ -47,7 +47,7 @@ type Options struct {
 	// compared against the source in seconds.
 	RTUnit string
 
-	// SkipSHA1 omits the mzXML <sha1> re-computation, which reads the whole file.
+	// SkipSHA1 omits the mzXML or indexed mzML checksum re-computation.
 	SkipSHA1 bool
 
 	// SkipIndex omits the mzXML byte-offset index verification.
@@ -150,7 +150,7 @@ func sniffFormat(path string) (string, error) {
 		}
 		if se, ok := tk.(xml.StartElement); ok {
 			switch se.Name.Local {
-			case "mzML":
+			case "mzML", "indexedmzML":
 				return "mzML", nil
 			case "mzXML":
 				return "mzXML", nil
@@ -187,11 +187,13 @@ func verifyMzML(ctx context.Context, path string, src *andiio.Reader, opts Optio
 
 	var declared int64 = -1
 	var pos int64
+	var index *mzMLIndex
 	buf := &arrayBuf{}
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		offset := dec.InputOffset()
 		tk, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -199,9 +201,23 @@ func verifyMzML(ctx context.Context, path string, src *andiio.Reader, opts Optio
 		if err != nil {
 			return res.fail(msdata.CodeMZMLValidationFailed, "XML parse error: %v", err)
 		}
+		if closing, ok := tk.(xml.EndElement); index != nil && ok && closing.Name.Local == "mzML" {
+			index.mzMLClosed = true
+		}
 		se, ok := tk.(xml.StartElement)
 		if !ok {
 			continue
+		}
+		if se.Name.Local == "indexedmzML" {
+			if index != nil {
+				return res.fail(msdata.CodeMZMLValidationFailed, "duplicate indexedmzML wrapper")
+			}
+			index = &mzMLIndex{}
+		}
+		if index != nil {
+			if err := index.read(dec, se, offset, f); err != nil {
+				return res.fail(msdata.CodeMZMLValidationFailed, "%v", err)
+			}
 		}
 		switch se.Name.Local {
 		case "spectrumList":
@@ -242,6 +258,11 @@ func verifyMzML(ctx context.Context, path string, src *andiio.Reader, opts Optio
 	if pos != declared {
 		res.problem(0, msdata.CodeCountMismatch,
 			"spectrumList @count is %d but %d <spectrum> elements were written", declared, pos)
+	}
+	if index != nil {
+		if err := index.verify(f, opts, res); err != nil {
+			return res.fail(msdata.CodeMZMLValidationFailed, "%v", err)
+		}
 	}
 	return nil
 }
@@ -449,7 +470,7 @@ type arrayBuf struct {
 
 // bufReader wraps a file in a large buffer: XML tokenising a multi-hundred-megabyte
 // document one sysread at a time dominates runtime otherwise.
-func bufReader(f *os.File) *bufio.Reader { return bufio.NewReaderSize(f, 1<<20) }
+func bufReader(f io.Reader) *bufio.Reader { return bufio.NewReaderSize(f, 1<<20) }
 
 var reOffset = regexp.MustCompile(`<offset id="(-?[0-9]+)">(-?[0-9]+)</offset>`)
 

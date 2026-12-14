@@ -720,3 +720,37 @@ func TestWriterDropsSentinelMetadata(t *testing.T) {
 		t.Errorf("%s recorded %d times, want 1 for the file", msdata.CodeMZMLNonPhysicalOmitted, counts[msdata.CodeMZMLNonPhysicalOmitted])
 	}
 }
+
+func TestIndexedAbortRemovesSpoolAndPartialDocument(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "aborted.mzML")
+	run := testRun(1)
+	w, err := Create(path, run, run.Source, Options{Indexed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort()
+	spectrum := testSpectra(1)[0]
+	if err := w.Write(&spectrum); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Abort(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("abort left files: %v, %v", entries, err)
+	}
+}
+
+func TestIndexedMzMLRejectsEmptyRunBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+	run := testRun(0)
+	if _, err := Create(filepath.Join(dir, "empty.mzML"), run, run.Source, Options{Indexed: true}); err == nil {
+		t.Fatal("expected indexed output to require a spectrum")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("empty indexed creation left files: %v, %v", entries, err)
+	}
+}
