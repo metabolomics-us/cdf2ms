@@ -27,7 +27,7 @@ steps:
       CGO_ENABLED: '0'
     commands:
       - make lint
-      - make test
+      - make test-coverage
       - make verify
       - make test-release
 

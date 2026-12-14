@@ -209,9 +209,10 @@ func (d *Diagnostics) Warn(code Code, scan int, format string, args ...any) {
 
 // WarnDetail records a warning with extra machine-readable detail.
 func (d *Diagnostics) WarnDetail(code Code, scan int, detail, format string, args ...any) {
+	before := len(d.Warnings)
 	d.Warn(code, scan, format, args...)
-	if len(d.Warnings) > 0 && d.counts[code] <= MaxPerCode {
-		d.Warnings[len(d.Warnings)-1].Detail = detail
+	if len(d.Warnings) > before {
+		d.Warnings[before].Detail = detail
 	}
 }
 
